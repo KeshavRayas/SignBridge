@@ -3,91 +3,107 @@
 ## Commands
 
 ```powershell
-# MONOREPO UNIFIED DEV (Recommended)
+# Start both (monorepo root)
 bun run dev
 
-# Individual services (fallback/emergency)
-bun run dev:web    # Frontend only (Next.js on :3000)
-bun run dev:api    # Backend only (Uvicorn on :8000)
+# Individual services
+bun run dev:web    # Next.js on :3000
+bun run dev:api    # Uvicorn on :8000
 
-# Backend setup (Windows/PowerShell)
+# Backend setup
 cd apps/api
 python -m venv venv
 .\venv\Scripts\Activate.ps1
-pip install -r requirements.txt  # torch CPU auto-selected on Windows
+pip install -r requirements.txt
 
 # Frontend setup
 cd apps/web
 bun install
 
-# Emergency recovery (PowerShell)
-.\scripts\start_dev.ps1
-
-# Training
-cd apps/api
+# Training (from apps/api with venv)
+$env:PYTHONPATH = ".."
 .\venv\Scripts\python.exe ..\ai\training\train.py
+
+# Emergency recovery
+.\scripts\start_dev.ps1
 ```
 
 ## Architecture
 
-**Monorepo:** `apps/web` (Next.js), `apps/api` (FastAPI), `ai/` (PyTorch models)
+**Monorepo:** `apps/web` (Next.js 16), `apps/api` (FastAPI), `ai/` (PyTorch models), `packages/shared/` (empty)
 
-**Python imports:** Backend uses `sys.path.insert(0, "..")` to import `ai.*` modules. Always set `$env:PYTHONPATH = ".."` before running scripts from `apps/api/`.
+**Pipeline:** Browser → JPEG frames → WebSocket → FastAPI → VisionService (MediaPipe server-side) → Model → SentenceBuilder → TTS
 
-**Model:** `ai/inference/model.py` - SignBridgeModel with GAT+Transformer. 305k params. Input: `(batch, 30, 42, 3)` landmarks. Output: 25 sign classes.
+**How sign recognition works (end-to-end):**
+- `VisionService.process_frame()` decodes base64 JPEG → runs `MediaPipeProcessor.extract()` → produces `(42,3)` wrist-relative landmarks (zeros if no hand)
+- Accumulates 30 frames in a deque buffer. When full, calls `ModelPipeline.predict()` on the buffer
+- `predict()` runs `preprocess()`: normalizes each frame → `compute_velocity()` (smoothed diffs) → `fingertip_dists()` (normalized fingertip separations) → concatenates into `(30,255)` tensor → unsqueezes to `(1,30,255)`
+- The `(1,30,255)` tensor feeds `SignLanguageLSTM` (2-layer, 192 hidden) → classifier → sign + confidence
+- `SentenceBuilder` (`ai/language/builder.py`) stabilizes predictions via streak tracking (min 5), release gating (prevents same-gesture repeats), and cooldown/freeze windows. Commits build phrases; idle timeout (2.5s) triggers finalization
 
-**WebSocket:** `apps/api/app/routes/ws.py` - `/ws/live` endpoint expects `{"landmarks": [[[x,y,z],...],...]}` (30 frames × 21 joints × 3 coords). Returns `{"sign", "confidence", "sentence"}`.
+**Emotion & Intent detection** (`ai/emotion/`):
+- `EmotionDetector` uses MediaPipe FaceMesh, calibrates baseline from first 10 frames (mouth corner y, mouth width, eyebrow y), then scores 3 emotions geometrically:
+  - **happy**: mouth corner rise ×0.7 + mouth width increase ×0.3
+  - **sad**: mouth corner drop + eyebrow raise
+  - **angry**: eyebrow compression (lowered) + tight lips
+- State machine with temporal confirmation (0.3s) and confidence margin (0.08) before switching
+- `IntentDetector` infers **polite** (slow hand velocity) vs **urgent** (fast) using adaptive thresholds from baseline
+- Emotion runs every frame in `infer_stream.py`; server-side `SentenceBuilder.update()` receives emotion from the pipeline
 
-**WebSocket backend:** Uses `uvicorn[standard]` for full WebSocket support. Install: `pip install -r requirements.txt`
+**Two model files — usage is counterintuitive:**
+- `ai/inference/model.py` → `SignBridgeModel` (GAT+Transformer) — used by **training** scripts
+- `ai/training/model.py` → `SignLanguageLSTM` (LSTM) — used by **inference** pipeline
+- Importing the wrong model causes shape mismatches
 
-**Monorepo dev orchestration:** Root `package.json` with `concurrently` manages both services. Run `bun run dev` from monorepo root. Ctrl+C stops both. Use `--kill-others-on-fail` so one crash terminates the other.
+**WebSocket** (`/ws/live?client_id=...`):
+- Input: `{"frame": "data:image/jpeg;base64,..."}` (base64 JPEG, not raw landmarks)
+- Output: `{"type":"commit","sign","confidence","sentence","emotion","intent"}` and `{"type":"finalize","sentence","timestamp"}`
 
-**Frontend hooks:** `useMediaPipe.ts` imports from CDN URL (dynamic import). `useWebSocket.ts` handles reconnect with 3s interval, max 5 attempts.
-
-## Windows/PowerShell Quirks
-
-- Use `.\venv\Scripts\Activate.ps1` not `source venv/bin/activate`
-- Use `;` to chain commands, NOT `&&`
-- Python exec: `.\venv\Scripts\python.exe script.py` (not `python script.py`)
-- No `torch-geometric` on Windows (falls back to adjacency matrix in model)
-- `scikit-learn==1.4.2` required (newer versions break imports)
-
-## Dataset Format
-
-`ai/datasets/<SIGN>/<sample_ID>/` contains:
-- `landmarks.npy` - shape `(30, 42, 3)`
-- `label.txt` - sign name (e.g., "HELLO")
-
-Generate test data: `python scripts/generate_test_data.py`
-
-## Model Types (CRITICAL)
-
-**Two separate models exist - import the right one:**
-- `ai/training/model.py` → `SignLanguageLSTM` (LSTM-based, used in training/inference scripts)
-- `ai/inference/model.py` → `SignBridgeModel` (GAT+Transformer, used in FastAPI backend)
-
-**Common mistake:** Importing wrong model class causes shape mismatches.
-
-## Checkpoint Loading (CRITICAL)
-
-Always derive input_size from saved weights, NOT from checkpoint metadata:
-
+**Checkpoint loading:** Derive input_size from weights, not metadata:
 ```python
-ckpt = torch.load("path/to/model.pt")
-state = ckpt["model_state"]
-if "lstm.weight_ih_l0" in state:
-    input_size = state["lstm.weight_ih_l0"].shape[1]  # Derive from weights
-else:
-    input_size = ckpt.get("input_size", 255)  # Fallback
+state = torch.load("path.pt")["model_state"]
+input_size = state["lstm.weight_ih_l0"].shape[1]  # weights are truth
 ```
+Reason: `train.py` saves no `input_size`/`classes` keys, but `pipeline.py` expects them.
 
-**Why:** Checkpoint metadata can be stale/hardcoded wrong (see train_model.py line 120).
+## Frontend
 
-## Common Pitfalls
+- MediaPipe runs **server-side** (`apps/api/app/services/vision_service.py`). No `useMediaPipe.ts` hook exists.
+- Key hooks: `useRealtimeBridge.ts` (orchestrator), `useWebSocket.ts` (reconnect 3s, max 5), `useSpeech.ts`, `useEmotion.ts`
+- `@/*` → `./src/*`, Tailwind CSS v4 + shadcn/ui (base-nova style), `NEXT_PUBLIC_WS_URL` in `.env.local`
+- Build: `bun run build` / `cd apps/web && bun run build`
 
-- **Import errors:** Set `PYTHONPATH=..` before running Python from `apps/api/`
-- **sklearn breaks:** Pin to `1.4.2` on Windows
-- **Frontend build fails:** MediaPipe import typed as `https://...` URL - handled by `src/types/mediapipe.d.ts`
-- **WebSocket 404:** Ensure backend running and URL is `ws://localhost:8000/ws/live?client_id=test`
-- **Model size mismatch:** Checkpoint expects different input_size than model was initialized with → derive from weights
-- **Training saves wrong metadata:** Always use `model.lstm.input_size`, not hardcoded values
+## Windows/PowerShell
+
+- `.\venv\Scripts\Activate.ps1`; chain with `;` not `&&`
+- No `torch-geometric` on Windows (adjacency matrix fallback in `GraphAttentionBlock`)
+- Requirements at `scikit-learn>=1.5.0`; downgrade to 1.4.2 if sklearn imports break
+
+## Dataset
+
+`ai/datasets/<SIGN>/<sample_ID>/` contains `landmarks.npy` (30,42,3) + `label.txt`
+Generate test data: `.\apps\api\venv\Scripts\python.exe scripts\generate_test_data.py`
+
+## Test Scripts
+
+Run from repo root with PYTHONPATH set:
+```powershell
+$env:PYTHONPATH = ".."
+.\apps\api\venv\Scripts\python.exe scripts\test_websocket.py
+.\apps\api\venv\Scripts\python.exe scripts\quick_test.py
+```
+**Note:** `test_websocket.py` sends `{"landmarks":...}` format — does not match current WebSocket route (expects `{"frame":...}`). Test will fail unless the route changed back.
+
+## Important Scripts
+
+All run from repo root with PYTHONPATH set:
+
+| Script | Purpose |
+|---|---|
+| `scripts/infer_stream.py` | Full real-time webcam inference with OpenCV overlay. Runs MediaPipe + LSTM + emotion + sentence builder in a single standalone loop. Press `r` to reset buffer, `c` to recalibrate emotion, `d` for debug overlay. 572 lines. |
+| `scripts/infer.py <landmarks.npy>` | Batch inference on a single `.npy` file using SignLanguageLSTM |
+| `scripts/collect_data.py` | Webcam-based data collection. Captures `(30,42,3)` sequences to `ai/datasets/`. Press `R` to record, `N` next word, `Q` quit. |
+| `scripts/train_model.ps1` / `scripts/train_model.py` | Standalone training pipeline — trains SignLanguageLSTM (not SignBridgeModel). Saves `models/best_model.pt` + `models/labels.json`. 6 classes. |
+| `scripts/generate_test_data.py` | Generates synthetic `(30,42,3)` `.npy` samples for testing |
+| `scripts/start_dev.ps1` | Emergency parallel start of both services via PowerShell jobs |
+| `scripts/setup.ps1` | Full environment setup: venv, pip install, bun install, dir creation |
