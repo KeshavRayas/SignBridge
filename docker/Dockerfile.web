@@ -1,0 +1,12 @@
+FROM node:20-alpine
+
+WORKDIR /app
+
+COPY apps/web/package.json apps/web/bun.lock ./
+RUN npm install --global bun && bun install
+
+COPY apps/web/ .
+
+EXPOSE 3000
+
+CMD ["bun", "run", "dev", "--hostname", "0.0.0.0"]

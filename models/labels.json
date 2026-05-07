@@ -1,0 +1,18 @@
+{
+  "label_map": {
+    "HELLO": 0,
+    "HELP": 1,
+    "NO": 2,
+    "THANKS": 3,
+    "WATER": 4,
+    "YES": 5
+  },
+  "idx_to_label": {
+    "0": "HELLO",
+    "1": "HELP",
+    "2": "NO",
+    "3": "THANKS",
+    "4": "WATER",
+    "5": "YES"
+  }
+}
