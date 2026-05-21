@@ -1,6 +1,6 @@
 # SignBridge - Real-Time AI Sign Language Translator
 
-Hackathon-winning real-time sign language translation using Graph Neural Networks + Transformers.
+Real-time sign language translation using Graph Neural Networks + Transformers.
 
 ## Architecture
 
