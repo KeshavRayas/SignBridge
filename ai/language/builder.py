@@ -8,6 +8,8 @@ class SentenceBuilder:
         self.active_sentence = ""
         self.history = []
         self.last_committed_sign = None
+        self.last_committed_emotion = None
+        self.last_committed_intent = None
         self.last_commit_time = 0.0
         
         # STABILIZATION THRESHOLDS - STRICT FIRST
@@ -167,6 +169,8 @@ class SentenceBuilder:
         
         self.active_sentence = new_sentence
         self.last_committed_sign = gesture
+        self.last_committed_emotion = emotion
+        self.last_committed_intent = intent
         self.last_commit_time = current_time
         
         # Set freeze window after commit
@@ -219,6 +223,8 @@ class SentenceBuilder:
             "type": "finalize",
             "sentence": self.active_sentence,
             "timestamp": current_time,
+            "emotion": self.last_committed_emotion,
+            "intent": self.last_committed_intent,
         }
 
         self.active_sentence = ""
@@ -231,6 +237,8 @@ class SentenceBuilder:
         self.active_sentence = ""
         self.history.clear()
         self.last_committed_sign = None
+        self.last_committed_emotion = None
+        self.last_committed_intent = None
         self.last_commit_time = 0.0
         self._current_sign = None
         self._stable_start_time = None

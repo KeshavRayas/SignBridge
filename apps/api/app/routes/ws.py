@@ -1,13 +1,11 @@
 import sys
 import traceback
 from pathlib import Path
-import json
 import logging
-import asyncio
 import time
+import uuid
 from typing import Dict, Optional
 
-import torch
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
@@ -30,21 +28,33 @@ class ConnectionManager:
     def __init__(self):
         self.active_connections: Dict[str, WebSocket] = {}
         self.vision_services: Dict[str, VisionService] = {}
-        self.sentence_builder = SentenceBuilder()
+        self.sentence_builders: Dict[str, SentenceBuilder] = {}
 
     async def connect(self, websocket: WebSocket, client_id: str):
+        # A reconnect can reuse the same client_id; drop the stale connection
+        # so its MediaPipe instances and partial sentence do not leak.
+        if client_id in self.active_connections:
+            self.disconnect(client_id)
+
         await websocket.accept()
         self.active_connections[client_id] = websocket
         self.vision_services[client_id] = VisionService()
+        self.sentence_builders[client_id] = SentenceBuilder()
         logger.info(f"Client {client_id} connected")
 
-    def disconnect(self, client_id: str):
+    def disconnect(self, client_id: str, websocket: WebSocket | None = None):
+        # A replaced socket can disconnect after a newer one took over the same
+        # client_id; only clean up state that still belongs to this socket.
+        if websocket is not None and self.active_connections.get(client_id) is not websocket:
+            return
+
         if client_id in self.active_connections:
             del self.active_connections[client_id]
         if client_id in self.vision_services:
             self.vision_services[client_id].close()
             del self.vision_services[client_id]
             logger.info(f"Client {client_id} disconnected")
+        self.sentence_builders.pop(client_id, None)
 
     async def send_response(self, client_id: str, message: dict):
         if client_id in self.active_connections:
@@ -55,7 +65,8 @@ manager = ConnectionManager()
 
 
 @router.websocket("/ws/live")
-async def websocket_endpoint(websocket: WebSocket, client_id: str = "default"):
+async def websocket_endpoint(websocket: WebSocket, client_id: Optional[str] = None):
+    client_id = client_id or f"anon-{uuid.uuid4().hex[:8]}"
     await manager.connect(websocket, client_id)
     try:
         while True:
@@ -73,39 +84,49 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str = "default"):
 
             try:
                 vision = manager.vision_services[client_id]
+                builder = manager.sentence_builders[client_id]
                 jpeg_bytes = VisionService.decode_frame_b64(frame_b64)
                 result = vision.process_frame(jpeg_bytes)
+                emotion = vision.emotion or "neutral"
+                intent = vision.intent
+                current_time = time.time()
 
                 if result is None:
                     await manager.send_response(client_id, {
                         "type": "commit",
                         "sign": "DETECTING",
                         "confidence": 0.0,
-                        "sentence": ""
+                        "sentence": "",
+                        "emotion": emotion,
+                        "intent": intent or "neutral",
                     })
                     continue
 
                 sign = result["sign"]
                 confidence = result["confidence"]
-                current_time = time.time()
 
-                commit_result = manager.sentence_builder.update(
-                    sign, confidence, "neutral", "neutral", current_time
+                commit_result = builder.update(
+                    sign, confidence, emotion, intent, current_time
                 )
 
                 if commit_result:
                     await manager.send_response(client_id, {
-                        "type": "commit",
+                        **commit_result,
                         "sign": sign,
                         "confidence": confidence,
-                        "sentence": commit_result.get("sentence", ""),
-                        "emotion": commit_result.get("emotion"),
-                        "intent": commit_result.get("intent")
+                        "emotion": commit_result.get("emotion") or "neutral",
+                        "intent": commit_result.get("intent") or "neutral",
                     })
 
-                if manager.sentence_builder.should_finalize(current_time):
-                    finalize_result = manager.sentence_builder.finalize(current_time)
+                if builder.should_finalize(current_time):
+                    finalize_result = builder.finalize(current_time)
                     if finalize_result:
+                        finalize_result["emotion"] = (
+                            finalize_result.get("emotion") or "neutral"
+                        )
+                        finalize_result["intent"] = (
+                            finalize_result.get("intent") or "neutral"
+                        )
                         await manager.send_response(client_id, finalize_result)
             except Exception as e:
                 print("\n=== INFERENCE ERROR ===")
@@ -122,7 +143,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str = "default"):
                     "intent": "neutral"
                 })
     except WebSocketDisconnect:
-        manager.disconnect(client_id)
+        manager.disconnect(client_id, websocket)
     except Exception as e:
         logger.error(f"WebSocket error: {e}")
-        manager.disconnect(client_id)
+        manager.disconnect(client_id, websocket)

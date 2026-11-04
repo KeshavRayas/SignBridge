@@ -9,8 +9,12 @@ import numpy as np
 
 
 class EmotionDetector:
-    def __init__(self, debug_mode: bool = True):
+    def __init__(self, debug_mode: bool = True, auto_calibrate: bool = False):
         self.debug_mode = debug_mode
+        # Headless clients (e.g. the WebSocket service) cannot press the
+        # interactive smile-calibration key, so finish calibration with the
+        # default feature directions as soon as the neutral baseline is ready.
+        self.auto_calibrate = auto_calibrate
         
         self.face_mesh = mp.solutions.face_mesh.FaceMesh(
             static_image_mode=False,
@@ -147,6 +151,18 @@ class EmotionDetector:
             self._smile_frames.clear()
             if self.debug_mode:
                 print("[EMO] Starting smile calibration - smile now!")
+
+    def complete_calibration(self, current_time: float = 0.0):
+        """Finish calibration without smile samples, keeping default directions.
+
+        Used by headless clients where nobody can perform the smile step.
+        """
+        if self._calibration_phase == "complete":
+            return
+        self._calibration_phase = "complete"
+        self._calibration_complete_time = current_time if current_time > 0 else time.time()
+        if self.debug_mode:
+            print("[EMO] Calibration completed with default feature directions")
 
     def is_calibrating(self):
         """Return True if any calibration phase is active."""
@@ -285,6 +301,13 @@ class EmotionDetector:
             self._face_detected = True
 
             emo, conf = self.detect(results)
+
+            if (
+                self.auto_calibrate
+                and self._calibrated
+                and self._calibration_phase == "neutral"
+            ):
+                self.complete_calibration(current_time)
         else:
             self._face_detected = False
 

@@ -1,6 +1,7 @@
-export { EmotionBadge, ConnectionStatus } from "./EmotionBadge";
+export { AffectReadout, ConnectionStatus } from "./Status";
+export { CommunicationPanel } from "./CommunicationPanel";
 export { LiveTranscript } from "./LiveTranscript";
 export { TimelineHistory } from "./TimelineHistory";
-export { WebcamPanel } from "./WebcamPanel";
-export { CommunicationPanel } from "./CommunicationPanel";
+export { VocabularyRail } from "./VocabularyRail";
 export { VoiceSelector } from "./VoiceSelector";
+export { WebcamPanel } from "./WebcamPanel";

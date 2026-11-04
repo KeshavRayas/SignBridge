@@ -1,9 +1,7 @@
 "use client";
 
-import { motion, AnimatePresence } from "framer-motion";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Play, Volume2 } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { Volume2 } from "lucide-react";
 import type { FinalizedSentence } from "@/types";
 
 interface TimelineHistoryProps {
@@ -12,99 +10,122 @@ interface TimelineHistoryProps {
   onReplay?: (sentence: FinalizedSentence) => void;
 }
 
-function formatRelativeTime(timestamp: number): string {
-  const now = Date.now();
-  const diff = now - timestamp * 1000;
-
-  if (diff < 5000) return "just now";
-  if (diff < 60000) return `${Math.floor(diff / 1000)}s ago`;
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-  return new Date(timestamp * 1000).toLocaleTimeString();
-}
-
-const emotionColors: Record<string, string> = {
-  happy: "bg-green-500/20 text-green-400",
-  sad: "bg-blue-500/20 text-blue-400",
-  angry: "bg-red-500/20 text-red-400",
-  neutral: "bg-slate-500/20 text-slate-400",
+const emotionDots: Record<string, string> = {
+  happy: "bg-mint",
+  sad: "bg-sky",
+  angry: "bg-coral",
+  neutral: "bg-muted",
 };
 
-export function TimelineHistory({ sentences, onClear, onReplay }: TimelineHistoryProps) {
+const emotionLabels: Record<string, string> = {
+  happy: "Happy",
+  sad: "Sad",
+  angry: "Angry",
+  neutral: "Neutral",
+};
+
+function formatTime(timestamp: number): string {
+  return new Date(timestamp * 1000).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+}
+
+export function TimelineHistory({
+  sentences,
+  onClear,
+  onReplay,
+}: TimelineHistoryProps) {
+  const reduceMotion = useReducedMotion();
+
   return (
-    <Card className="p-6 bg-slate-900/80 border-slate-700">
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-lg font-medium text-slate-300">History</h2>
-        {sentences.length > 0 && onClear && (
-          <button
-            onClick={onClear}
-            className="text-xs text-slate-500 hover:text-slate-300 transition-colors"
-          >
-            Clear
-          </button>
+    <section className="mt-9" aria-labelledby="history-heading">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2
+          id="history-heading"
+          className="font-display text-lg font-medium tracking-[-0.01em] text-paper"
+        >
+          Earlier
+        </h2>
+        {sentences.length > 0 && (
+          <div className="flex items-baseline gap-3">
+            <span className="text-xs tabular-nums text-muted">
+              {sentences.length}{" "}
+              {sentences.length === 1 ? "sentence" : "sentences"}
+            </span>
+            {onClear && (
+              <button
+                type="button"
+                onClick={onClear}
+                className="text-xs text-muted underline-offset-4 transition-colors hover:text-paper hover:underline"
+              >
+                Clear
+              </button>
+            )}
+          </div>
         )}
       </div>
 
-      <div className="space-y-3 max-h-[400px] overflow-y-auto pr-2">
-        <AnimatePresence mode="popLayout">
-          {sentences.length === 0 ? (
-            <motion.p
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className="text-slate-500 italic text-center py-8"
-            >
-              No finalized sentences yet
-            </motion.p>
-          ) : (
-            sentences.map((item, index) => (
-              <motion.div
+      {sentences.length === 0 ? (
+        <p className="mt-4 border-t border-white/10 pt-4 text-sm text-muted">
+          Finished sentences collect here.
+        </p>
+      ) : (
+        <ol className="mt-2">
+          <AnimatePresence initial={false} mode="popLayout">
+            {sentences.map((item, index) => (
+              <motion.li
                 key={`${item.timestamp}-${index}`}
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 20 }}
-                transition={{ duration: 0.3, delay: index * 0.05 }}
-                className="p-4 rounded-lg bg-slate-800/50 border border-slate-700/50 hover:border-slate-600/50 transition-colors group"
+                initial={reduceMotion ? false : { opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduceMotion ? undefined : { opacity: 0 }}
+                transition={{ duration: 0.18, ease: "easeOut" }}
+                className="group grid grid-cols-[44px_minmax(0,1fr)_auto] items-start gap-3 border-t border-white/10 py-3.5"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1">
-                    <p className="text-white text-lg leading-snug">{item.sentence}</p>
-                  </div>
-                  
-                  <div className="flex items-center gap-2 shrink-0">
-                    {onReplay && (
-                      <button
-                        onClick={() => onReplay(item)}
-                        className="p-2 rounded-lg bg-slate-700/50 hover:bg-blue-500/20 hover:text-blue-400 text-slate-400 opacity-0 group-hover:opacity-100 transition-all"
-                        aria-label={`Replay: ${item.sentence}`}
-                      >
-                        <Volume2 className="w-4 h-4" />
-                      </button>
-                    )}
-                    
-                    <div className="flex flex-col items-end gap-1">
-                      <span className="text-xs text-slate-500">
-                        {formatRelativeTime(item.timestamp)}
+                <time
+                  dateTime={new Date(item.timestamp * 1000).toISOString()}
+                  className="pt-0.5 text-xs tabular-nums text-muted"
+                >
+                  {formatTime(item.timestamp)}
+                </time>
+
+                <div className="min-w-0">
+                  <p className="text-[15px] leading-snug text-paper">
+                    {item.sentence}
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
+                    {item.emotion && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`h-1 w-1 rounded-full ${
+                            emotionDots[item.emotion] ?? emotionDots.neutral
+                          }`}
+                        />
+                        {emotionLabels[item.emotion] ?? item.emotion}
                       </span>
-                      {item.emotion && item.emotion !== "neutral" && (
-                        <Badge className={`${emotionColors[item.emotion] || emotionColors.neutral} border-0 text-xs`}>
-                          {item.emotion}
-                        </Badge>
-                      )}
-                    </div>
+                    )}
+                    {item.intent === "urgent" && (
+                      <span className="font-medium text-coral">Urgent</span>
+                    )}
                   </div>
                 </div>
-              </motion.div>
-            ))
-          )}
-        </AnimatePresence>
-      </div>
 
-      {sentences.length > 0 && (
-        <div className="mt-4 pt-4 border-t border-slate-700/50 text-center">
-          <span className="text-xs text-slate-500">
-            {sentences.length} sentence{sentences.length !== 1 ? "s" : ""} finalized
-          </span>
-        </div>
+                {onReplay && (
+                  <button
+                    type="button"
+                    onClick={() => onReplay(item)}
+                    aria-label={`Replay ${item.sentence}`}
+                    className="mt-0.5 rounded-lg p-2 text-muted transition-colors hover:bg-white/5 hover:text-paper focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                  >
+                    <Volume2 className="h-4 w-4" />
+                  </button>
+                )}
+              </motion.li>
+            ))}
+          </AnimatePresence>
+        </ol>
       )}
-    </Card>
+    </section>
   );
 }

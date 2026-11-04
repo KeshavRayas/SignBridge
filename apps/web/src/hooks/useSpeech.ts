@@ -199,8 +199,13 @@ export function useSpeech({
   }, []);
 
   const toggleSpeech = useCallback(() => {
+    if (speechEnabled) {
+      synthRef.current?.cancel();
+      setIsSpeaking(false);
+      setPendingQueue([]);
+    }
     setSpeechEnabled((prev) => !prev);
-  }, []);
+  }, [speechEnabled]);
 
   const setVoice = useCallback((name: string) => {
     setSelectedVoiceName(name);

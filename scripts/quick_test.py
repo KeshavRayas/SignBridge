@@ -1,25 +1,26 @@
 import sys
-import torch
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
-from ai.inference.model import SignBridgeModel
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
-print("Testing SignBridge Model...")
-model = SignBridgeModel(num_classes=25)
-print(f"Model created with {model.count_parameters()} parameters")
+import torch
 
-dummy_input = torch.randn(1, 30, 42, 3)
-output = model(dummy_input)
+from ai.language.builder import SentenceBuilder
+from ai.training.model import SignLanguageLSTM
+
+print("Testing SignLanguageLSTM...")
+model = SignLanguageLSTM(input_size=255, num_classes=6)
+output = model(torch.randn(1, 30, 255))
 print(f"Output shape: {output.shape}")
+assert output.shape == (1, 6)
 
-print("\nTesting Sentence Builder...")
-sys.path.insert(0, str(Path(__file__).parent / "apps" / "api"))
-from app.services.sentence_builder import SentenceBuilder
-
+print("\nTesting SentenceBuilder...")
 builder = SentenceBuilder()
-assert builder.build("HELLO") == "Hello."
-assert builder.build("HELP") == "I need help."
-print("Sentence builder test passed!")
+result = None
+for i in range(7):
+    result = builder.update("HELLO", 0.95, "happy", "urgent", 100.0 + i)
+if result is None:
+    sys.exit("Expected a commit")
 
-print("\n✅ All core tests passed!")
+print(result["sentence"])
+print("\nAll core tests passed!")

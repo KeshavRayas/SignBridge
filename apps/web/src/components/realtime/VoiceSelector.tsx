@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { Volume2, ChevronDown } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, Volume2 } from "lucide-react";
 import type { SpeechVoice } from "@/hooks/useSpeech";
 
 interface VoiceSelectorProps {
@@ -21,12 +21,15 @@ export function VoiceSelector({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const selectedVoiceData = voices.find(
-    (v) => v.name === selectedVoice || v.voiceURI === selectedVoice
+    (voice) => voice.name === selectedVoice || voice.voiceURI === selectedVoice
   );
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(event.target as Node)
+      ) {
         setIsOpen(false);
       }
     };
@@ -35,31 +38,33 @@ export function VoiceSelector({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      setIsOpen(false);
-    }
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === "Escape") setIsOpen(false);
   };
 
-  const filteredVoices = voices.filter((v) => v.lang.startsWith("en"));
+  const englishVoices = voices.filter((voice) => voice.lang.startsWith("en"));
 
   return (
-    <div className="relative" ref={dropdownRef} onKeyDown={handleKeyDown}>
+    <div
+      className="relative w-full sm:w-auto"
+      ref={dropdownRef}
+      onKeyDown={handleKeyDown}
+    >
       <button
         type="button"
         onClick={() => !disabled && setIsOpen(!isOpen)}
         disabled={disabled}
-        className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 hover:border-slate-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors min-w-[200px] focus:outline-none focus:ring-2 focus:ring-blue-500"
+        className="flex h-9 w-full items-center gap-2 rounded-lg border border-paperink/15 bg-paperink/[0.02] px-3 text-xs text-paperink/70 transition-colors hover:bg-paperink/[0.05] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:min-w-[200px]"
         aria-label="Select speech voice"
         aria-haspopup="listbox"
         aria-expanded={isOpen}
       >
-        <Volume2 className="w-4 h-4 text-slate-400" />
-        <span className="flex-1 text-left text-sm text-slate-200 truncate">
-          {selectedVoiceData?.name || "Select voice..."}
+        <Volume2 className="h-3.5 w-3.5 shrink-0 text-paperink/40" />
+        <span className="flex-1 truncate text-left">
+          {selectedVoiceData?.name || "System voice"}
         </span>
         <ChevronDown
-          className={`w-4 h-4 text-slate-400 transition-transform ${
+          className={`h-3.5 w-3.5 shrink-0 text-paperink/40 transition-transform ${
             isOpen ? "rotate-180" : ""
           }`}
         />
@@ -67,46 +72,46 @@ export function VoiceSelector({
 
       {isOpen && (
         <div
-          className="absolute z-50 mt-1 w-full max-h-60 overflow-auto rounded-lg bg-slate-800 border border-slate-600 shadow-lg"
+          className="absolute right-0 z-50 mt-1.5 max-h-64 w-full overflow-auto rounded-xl border border-paperink/15 bg-[#f5efe1] p-1 shadow-[0_18px_40px_-16px_rgba(0,0,0,0.5)] sm:w-72"
           role="listbox"
           aria-label="Voice options"
         >
-          <div className="py-1">
+          <button
+            type="button"
+            onClick={() => {
+              onSelectVoice("");
+              setIsOpen(false);
+            }}
+            className={`w-full rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+              !selectedVoice
+                ? "bg-coral/15 text-paperink"
+                : "text-paperink/70 hover:bg-paperink/[0.06]"
+            }`}
+            role="option"
+            aria-selected={!selectedVoice}
+          >
+            Default system voice
+          </button>
+          {englishVoices.map((voice) => (
             <button
+              key={voice.voiceURI}
               type="button"
               onClick={() => {
-                onSelectVoice("");
+                onSelectVoice(voice.name);
                 setIsOpen(false);
               }}
-              className={`w-full px-3 py-2 text-left text-sm hover:bg-slate-700 transition-colors ${
-                !selectedVoice ? "bg-slate-700 text-blue-400" : "text-slate-300"
+              className={`w-full rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                selectedVoice === voice.name
+                  ? "bg-coral/15 text-paperink"
+                  : "text-paperink/70 hover:bg-paperink/[0.06]"
               }`}
               role="option"
-              aria-selected={!selectedVoice}
+              aria-selected={selectedVoice === voice.name}
             >
-              Default System Voice
+              <span className="block truncate">{voice.name}</span>
+              <span className="block text-xs text-paperink/55">{voice.lang}</span>
             </button>
-            {filteredVoices.map((voice) => (
-              <button
-                key={voice.voiceURI}
-                type="button"
-                onClick={() => {
-                  onSelectVoice(voice.name);
-                  setIsOpen(false);
-                }}
-                className={`w-full px-3 py-2 text-left text-sm hover:bg-slate-700 transition-colors ${
-                  selectedVoice === voice.name
-                    ? "bg-slate-700 text-blue-400"
-                    : "text-slate-300"
-                }`}
-                role="option"
-                aria-selected={selectedVoice === voice.name}
-              >
-                <span className="block truncate">{voice.name}</span>
-                <span className="block text-xs text-slate-500">{voice.lang}</span>
-              </button>
-            ))}
-          </div>
+          ))}
         </div>
       )}
     </div>

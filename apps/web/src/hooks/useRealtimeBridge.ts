@@ -15,12 +15,20 @@ const MAX_HISTORY = 20;
 
 const RECONNECT_DELAYS = [1000, 2000, 5000, 10000];
 
+function createClientId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `client-${Math.random().toString(36).slice(2)}`;
+}
+
 interface UseRealtimeBridgeOptions {
   clientId?: string;
 }
 
 export function useRealtimeBridge(options: UseRealtimeBridgeOptions = {}) {
-  const { clientId = "default" } = options;
+  // Generate a per-tab id so two open tabs do not share server-side state.
+  const [clientId] = useState(() => options.clientId ?? createClientId());
 
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
   const [currentSign, setCurrentSign] = useState<string>("");
